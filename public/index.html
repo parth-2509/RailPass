@@ -1,0 +1,572 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>RailPass Portal | Premium Railway Reservation</title>
+  <meta name="description" content="Search trains, book seats dynamically with double-booking prevention, view live ticket history, process cancellations, and access administrative revenue dashboards in real-time.">
+  
+  <!-- Google Fonts: Outfit & JetBrains Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800;900&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
+  
+  <!-- FontAwesome for Premium Icons -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  
+  <!-- Main Stylesheet -->
+  <link rel="stylesheet" href="css/style.css?v=1.0.3">
+</head>
+<body>
+
+  <!-- Background Animated Color Orbs (Classy, pulsing amethyst and mint colors) -->
+  <div class="glow-orb orb-1"></div>
+  <div class="glow-orb orb-2"></div>
+  <div class="glow-orb orb-3"></div>
+
+  <!-- ==================== AUTHENTICATION OVERLAY ==================== -->
+  <div class="auth-overlay" id="auth-overlay">
+    <div class="auth-card glass-card">
+      <div class="auth-header">
+        <i class="fa-solid fa-train-subway auth-logo-icon"></i>
+        <h2>Welcome to <span class="highlight">RailPass</span></h2>
+        <p>Login to book seats, access digital boarding passes, or register a new passenger account.</p>
+      </div>
+
+      <div class="auth-tabs">
+        <button type="button" class="auth-tab active" id="tab-login-btn"><i class="fa-solid fa-key"></i> Log In</button>
+        <button type="button" class="auth-tab" id="tab-register-btn"><i class="fa-solid fa-user-plus"></i> Create Account</button>
+      </div>
+
+      <!-- Log In Form -->
+      <form id="auth-login-form" class="auth-form">
+        <div class="input-group">
+          <label for="login-email">Email Address</label>
+          <input type="email" id="login-email" placeholder="e.g. passenger@domain.com" required autocomplete="email">
+        </div>
+        <div class="input-group">
+          <label for="login-password">Password</label>
+          <input type="password" id="login-password" placeholder="Enter your password" required autocomplete="current-password">
+        </div>
+        <button type="submit" class="auth-submit-btn">
+          <i class="fa-solid fa-arrow-right-to-bracket"></i> Authenticate & Enter
+        </button>
+      </form>
+
+      <!-- Register Form -->
+      <form id="auth-register-form" class="auth-form hidden">
+        <div class="input-group">
+          <label for="reg-name">Full Name</label>
+          <input type="text" id="reg-name" placeholder="Full name of traveler" required autocomplete="name">
+        </div>
+        <div class="input-group">
+          <label for="reg-email">Email Address</label>
+          <input type="email" id="reg-email" placeholder="e.g. passenger@domain.com" required autocomplete="email">
+        </div>
+        <div class="input-group">
+          <label for="reg-phone">Phone Number (10 Digits)</label>
+          <input type="tel" id="reg-phone" placeholder="e.g. 9876543210" required pattern="[0-9]{10}" autocomplete="tel">
+        </div>
+        <div class="input-group">
+          <label for="reg-password">Create Login Password</label>
+          <input type="password" id="reg-password" placeholder="Enter password" required autocomplete="new-password">
+        </div>
+        <button type="submit" class="auth-submit-btn">
+          <i class="fa-solid fa-user-check"></i> Register Passenger Profile
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Header / Navigation Bar -->
+  <header class="app-header">
+    <div class="container header-container">
+      <a href="#" class="app-logo" id="nav-logo-btn">
+        <i class="fa-solid fa-train-subway logo-icon"></i>
+        <span class="logo-text">Rail<span class="highlight">Pass</span></span>
+      </a>
+      
+      <nav class="app-nav">
+        <ul>
+          <li><a href="#" class="nav-link active" id="nav-book-btn"><i class="fa-solid fa-ticket-simple"></i> Book Ticket</a></li>
+          <li><a href="#" class="nav-link" id="nav-bookings-btn"><i class="fa-solid fa-clipboard-user"></i> My Bookings</a></li>
+          <li><a href="#" class="nav-link" id="nav-admin-btn"><i class="fa-solid fa-chart-line"></i> Admin Dashboard</a></li>
+        </ul>
+      </nav>
+
+      <div class="user-session-badge" id="user-session-block">
+        <div class="user-avatar" id="user-avatar-lbl">U</div>
+        <div class="user-meta-info">
+          <span class="name" id="user-name-lbl">Guest Passenger</span>
+          <span class="action" id="user-logout-btn"><i class="fa-solid fa-power-off"></i> Log Out</span>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- Toast Notification System -->
+  <div class="toast-container" id="toast-container"></div>
+
+  <!-- ==================== BOOKING CONFIRMATION POP-UP MODAL ==================== -->
+  <div class="modal-overlay hidden" id="booking-success-modal">
+    <div class="modal-card glass-card">
+      <div class="modal-success-header">
+        <div class="success-checkmark-glow">
+          <i class="fa-solid fa-circle-check"></i>
+        </div>
+        <h3>Ticket Booked Successfully!</h3>
+        <p>Your ACID transactional seat lock has been secured in the database.</p>
+      </div>
+
+      <!-- Ticket Stats -->
+      <div class="modal-ticket-stats">
+        <div class="stat-badge-row">
+          <span class="lbl">PNR REFERENCE</span>
+          <strong id="pop-pnr" class="pnr-neon">PNR8291039</strong>
+        </div>
+
+        <div class="stats-table">
+          <div class="stat-row">
+            <span class="lbl">Passenger</span>
+            <span class="val" id="pop-passenger">John Doe</span>
+          </div>
+          <div class="stat-row">
+            <span class="lbl">Train Route</span>
+            <span class="val" id="pop-train">Mumbai Rajdhani Express (12951)</span>
+          </div>
+          <div class="stat-row">
+            <span class="lbl">Seat / Coach Class</span>
+            <span class="valHighlight" id="pop-seat">SL-12 (Sleeper coach - Lower Berth)</span>
+          </div>
+          <div class="stat-row">
+            <span class="lbl">Journey Date</span>
+            <span class="val" id="pop-date">23 May 2026</span>
+          </div>
+          <div class="stat-row">
+            <span class="lbl">Total Fare Paid</span>
+            <span class="valPrice" id="pop-fare">₹820.00</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-actions">
+        <button type="button" class="primary-btn" id="pop-close-show-tkt-btn"><i class="fa-solid fa-ticket"></i> View Boarding Pass</button>
+        <button type="button" class="secondary-btn" id="pop-close-go-dashboard-btn"><i class="fa-solid fa-clipboard-user"></i> Go to Dashboard</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Main Application Container -->
+  <main class="container app-content">
+
+    <!-- ==================== BOOKING SECTION ==================== -->
+    <section id="section-booking" class="app-section active">
+      <!-- Search Banner -->
+      <div class="search-banner glass-card">
+        <div class="banner-content">
+          <h1>Find Your Perfect Journey</h1>
+          <p>Book seats across General, Sleeper, AC 3T, and AC 2T classes with real-time slot locking.</p>
+        </div>
+        
+        <form id="train-search-form" class="search-form">
+          <div class="input-group">
+            <label for="search-source"><i class="fa-solid fa-location-crosshairs"></i> Source City</label>
+            <input type="text" id="search-source" placeholder="e.g. Delhi" required autocomplete="off">
+            <div class="popular-tags">
+              <span>Delhi</span> <span>Mumbai</span> <span>Pune</span> <span>Chennai</span> <span>Kolkata</span>
+            </div>
+          </div>
+          
+          <div class="search-divider">
+            <button type="button" class="swap-btn" id="swap-cities-btn" title="Swap Cities">
+              <i class="fa-solid fa-right-left"></i>
+            </button>
+          </div>
+          
+          <div class="input-group">
+            <label for="search-destination"><i class="fa-solid fa-location-dot"></i> Destination City</label>
+            <input type="text" id="search-destination" placeholder="e.g. Mumbai" required autocomplete="off">
+            <div class="popular-tags">
+              <span>Mumbai</span> <span>Delhi</span> <span>Jaipur</span> <span>Goa</span> <span>Ahmedabad</span>
+            </div>
+          </div>
+          
+          <div class="input-group">
+            <label for="search-date"><i class="fa-solid fa-calendar-day"></i> Journey Date</label>
+            <input type="date" id="search-date" required>
+            <div class="popular-tags">
+              <span id="tag-today">Today</span> <span id="tag-tomorrow">Tomorrow</span>
+            </div>
+          </div>
+          
+          <button type="submit" class="search-submit-btn">
+            <i class="fa-solid fa-magnifying-glass"></i> Search Trains
+          </button>
+        </form>
+      </div>
+
+      <!-- Train Search Results Area -->
+      <div id="search-results-container" class="results-container hidden">
+        <div class="results-header">
+          <h2><i class="fa-solid fa-train"></i> Available Trains (<span id="results-count">0</span>)</h2>
+          <p class="results-date-text">Journey Date: <strong id="results-date-display">2026-05-22</strong></p>
+        </div>
+
+        <div id="trains-list" class="trains-list">
+          <!-- Dynamically inserted train cards -->
+        </div>
+      </div>
+
+      <!-- Redesigned Simplified Spacious Seat Selector Container -->
+      <div id="seat-selector-container" class="seat-selector-container glass-card hidden">
+        <div class="selector-header">
+          <button class="back-btn" id="seat-back-btn"><i class="fa-solid fa-arrow-left"></i> Back to Trains</button>
+          <div class="selector-title">
+            <h3 id="sel-train-name">Mumbai Rajdhani Express (12951)</h3>
+            <p>Class: <strong id="sel-class-name">Sleeper</strong> | Journey Date: <strong id="sel-date-name">2026-05-22</strong></p>
+          </div>
+        </div>
+
+        <!-- Redesigned Coach layout (simplified, elegant grid layout) -->
+        <div class="coach-container simple-coach">
+          <div class="coach-body">
+            <div class="coach-tag">SELECT SEAT FROM VACANT BERTHS</div>
+            <div class="coach-legend">
+              <span class="legend-item"><span class="legend-box available"></span> Available</span>
+              <span class="legend-item"><span class="legend-box selected"></span> Selected</span>
+              <span class="legend-item"><span class="legend-box booked"></span> Booked</span>
+            </div>
+
+            <!-- Spacious Simplified Seat Grid Layout -->
+            <div class="spacious-seat-grid" id="coach-seat-grid">
+              <!-- Dynamically populated simplified seats -->
+            </div>
+          </div>
+        </div>
+
+        <!-- Checkout / Reservation Form Panel (Auto-fills user details) -->
+        <div class="checkout-panel hidden" id="booking-checkout-panel">
+          <div class="checkout-header">
+            <h4><i class="fa-solid fa-address-card"></i> Proceed & Secure Reservation</h4>
+            <p>Selected seat: <strong id="checkout-seat-badge" class="badge">SL-12</strong> (<span id="checkout-berth-badge">Lower Berth</span>)</p>
+          </div>
+
+          <form id="ticket-booking-form" class="checkout-form">
+            <input type="hidden" id="booking-train-id">
+            <input type="hidden" id="booking-class">
+            <input type="hidden" id="booking-seat-number">
+            <input type="hidden" id="booking-journey-date">
+
+            <!-- Logged in Confirmation Card -->
+            <div class="session-fill-card">
+              <div class="meta">
+                <i class="fa-solid fa-shield-halved badge-shield"></i>
+                <div>
+                  <h5 id="chk-user-name">Parth Sarathi</h5>
+                  <p>Email: <span id="chk-user-email">parth@test.com</span> | Phone: <span id="chk-user-phone">9876543210</span></p>
+                </div>
+              </div>
+              <span class="security-indicator"><i class="fa-solid fa-circle-check"></i> Account Verified</span>
+            </div>
+
+            <div class="checkout-footer">
+              <div class="fare-breakdown">
+                <span class="fare-label">Ticket Fare:</span>
+                <span class="fare-val" id="checkout-fare-val">₹820.00</span>
+              </div>
+              
+              <button type="submit" class="confirm-booking-btn" id="confirm-booking-btn">
+                <i class="fa-solid fa-credit-card"></i> Proceed & Book Ticket
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+
+      <!-- Success Ticket screen -->
+      <div id="ticket-success-container" class="ticket-success-container hidden">
+        <div class="success-alert glass-card">
+          <div class="success-icon"><i class="fa-solid fa-circle-check"></i></div>
+          <h3>Reservation Confirmed!</h3>
+          <p>Your seat has been securely booked. Double-booking check complete. No other traveler can claim this seat.</p>
+          <button class="primary-btn" id="view-dashboard-btn"><i class="fa-solid fa-arrow-right"></i> Go to My Bookings</button>
+          <button class="secondary-btn" id="book-another-btn"><i class="fa-solid fa-ticket"></i> Book Another Ticket</button>
+        </div>
+
+        <!-- The Physical Digital Ticket -->
+        <div class="digital-ticket" id="printable-ticket">
+          <div class="ticket-header">
+            <div class="ticket-brand">
+              <i class="fa-solid fa-train-subway"></i> INDIAN RAILWAYS PASS
+            </div>
+            <div class="ticket-pnr-box">
+              <span class="label">PNR / REF</span>
+              <strong id="tkt-pnr" class="pnr-glow">PNR7281093</strong>
+            </div>
+          </div>
+
+          <div class="ticket-body">
+            <div class="ticket-row row-main">
+              <div class="station-block">
+                <span class="station-code" id="tkt-source-code">MUM</span>
+                <span class="station-name" id="tkt-source-name">Mumbai Central</span>
+                <span class="station-time" id="tkt-dep-time">17:00</span>
+              </div>
+              
+              <div class="journey-connector">
+                <div class="connector-line"></div>
+                <i class="fa-solid fa-train connector-train"></i>
+                <div class="connector-line"></div>
+              </div>
+
+              <div class="station-block dest">
+                <span class="station-code" id="tkt-dest-code">DEL</span>
+                <span class="station-name" id="tkt-dest-name">New Delhi</span>
+                <span class="station-time" id="tkt-arr-time">08:30</span>
+              </div>
+            </div>
+
+            <div class="ticket-divider"></div>
+
+            <div class="ticket-row row-details">
+              <div class="detail-item">
+                <span class="label">TRAIN NAME</span>
+                <span class="value" id="tkt-train-name">Mumbai Rajdhani</span>
+              </div>
+              <div class="detail-item">
+                <span class="label">TRAIN NO.</span>
+                <span class="value" id="tkt-train-number">12951</span>
+              </div>
+              <div class="detail-item">
+                <span class="label">DATE OF JOURNEY</span>
+                <span class="value" id="tkt-date">22 May 2026</span>
+              </div>
+            </div>
+
+            <div class="ticket-row row-details">
+              <div class="detail-item">
+                <span class="label">PASSENGER NAME</span>
+                <span class="value" id="tkt-passenger-name">Parth Sarathi</span>
+              </div>
+              <div class="detail-item">
+                <span class="label">CLASS</span>
+                <span class="value" id="tkt-class">Sleeper (SL)</span>
+              </div>
+              <div class="detail-item">
+                <span class="label">SEAT / BERTH</span>
+                <span class="valueHighlight" id="tkt-seat">SL-12 (Lower)</span>
+              </div>
+            </div>
+
+            <div class="ticket-divider"></div>
+
+            <div class="ticket-footer">
+              <div class="barcode-area">
+                <div class="barcode-svg">
+                  <!-- Mimic Barcode with CSS stripes -->
+                  <div class="stripe-bar"></div>
+                </div>
+                <span class="barcode-text" id="tkt-barcode-id">TXN9481029481</span>
+              </div>
+
+              <div class="price-area">
+                <span class="label">TOTAL FARE PAID</span>
+                <span class="price-tag" id="tkt-fare">₹820.00</span>
+                <span class="fare-status"><i class="fa-solid fa-circle-check"></i> Transaction Settled</span>
+              </div>
+            </div>
+          </div>
+          
+          <div class="ticket-actions no-print">
+            <button class="ticket-action-btn" onclick="window.print()"><i class="fa-solid fa-print"></i> Print E-Ticket</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+
+    <!-- ==================== PASSENGER PORTAL ==================== -->
+    <section id="section-bookings" class="app-section">
+      <div class="glass-card page-title-card">
+        <h2><i class="fa-solid fa-clipboard-user"></i> Passenger Booking History</h2>
+        <p>Access your tickets, track real-time booking status, download boarding passes, or initiate instant seat cancellations with refunds.</p>
+      </div>
+
+      <!-- Booking Lookup Form -->
+      <div class="glass-card lookup-card">
+        <form id="passenger-lookup-form" class="lookup-form">
+          <div class="input-group">
+            <label for="lookup-email"><i class="fa-solid fa-envelope"></i> Retrieve history for logged email address</label>
+            <div class="lookup-input-wrapper">
+              <input type="email" id="lookup-email" placeholder="e.g. passenger@domain.com" required readonly>
+              <button type="submit" class="lookup-btn"><i class="fa-solid fa-right-to-bracket"></i> Retrieve History</button>
+            </div>
+          </div>
+        </form>
+      </div>
+
+      <!-- History results -->
+      <div id="lookup-results-container" class="lookup-results hidden">
+        <div class="passenger-profile-badge glass-card">
+          <div class="avatar"><i class="fa-solid fa-user-astronaut"></i></div>
+          <div class="profile-details">
+            <h3 id="profile-name">Parth Sarathi</h3>
+            <p><i class="fa-solid fa-envelope"></i> <span id="profile-email">parth@test.com</span> | <i class="fa-solid fa-phone"></i> <span id="profile-phone">9876543210</span></p>
+          </div>
+          <div class="profile-stat">
+            <span class="num" id="profile-ticket-count">0</span>
+            <span class="lbl">Total Reservations</span>
+          </div>
+        </div>
+
+        <div class="timeline-container">
+          <h3 class="section-subtitle"><i class="fa-solid fa-history"></i> Active & Past Reservations</h3>
+          <div id="passenger-bookings-list" class="bookings-timeline">
+            <!-- Dynamically populated cards -->
+          </div>
+        </div>
+      </div>
+
+      <!-- Empty / Not found state -->
+      <div id="lookup-empty-state" class="empty-state glass-card hidden">
+        <i class="fa-solid fa-ticket-simple icon"></i>
+        <h3>No Reservations Found</h3>
+        <p>We couldn't locate any ticket bookings associated with your profile yet. Let's secure a journey!</p>
+        <button class="primary-btn" id="empty-go-book-btn"><i class="fa-solid fa-plus"></i> Book Your First Ticket</button>
+      </div>
+    </section>
+
+
+    <!-- ==================== ADMIN PANEL ==================== -->
+    <section id="section-admin" class="app-section">
+      <div class="glass-card page-title-card admin-title-card">
+        <div>
+          <h2><i class="fa-solid fa-chart-pie"></i> Reservation System Administrator Console</h2>
+          <p>Real-time backend control dashboard. Analyze system revenue, audit ticket occupancy, monitor refund transactions, and clear system pools.</p>
+        </div>
+        <button class="danger-btn" id="admin-reset-db-btn" title="Clear all bookings, passengers, and seats to restore factory state">
+          <i class="fa-solid fa-trash-can"></i> Reset Demo Database
+        </button>
+      </div>
+
+      <!-- Stats Summary cards -->
+      <div class="stats-grid">
+        <div class="stat-card glass-card">
+          <div class="stat-icon rev"><i class="fa-solid fa-sack-dollar"></i></div>
+          <div class="stat-data">
+            <span class="value" id="admin-total-revenue">₹0.00</span>
+            <span class="label">Total System Revenue</span>
+          </div>
+        </div>
+
+        <div class="stat-card glass-card">
+          <div class="stat-icon active"><i class="fa-solid fa-ticket"></i></div>
+          <div class="stat-data">
+            <span class="value" id="admin-active-bookings">0</span>
+            <span class="label">Active Booked Seats</span>
+          </div>
+        </div>
+
+        <div class="stat-card glass-card">
+          <div class="stat-icon cancel"><i class="fa-solid fa-calendar-minus"></i></div>
+          <div class="stat-data">
+            <span class="value" id="admin-cancelled-bookings">0</span>
+            <span class="label">Cancelled Bookings</span>
+          </div>
+        </div>
+
+        <div class="stat-card glass-card">
+          <div class="stat-icon passenger"><i class="fa-solid fa-users"></i></div>
+          <div class="stat-data">
+            <span class="value" id="admin-total-passengers">0</span>
+            <span class="label">Unique Registered Travelers</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Revenue Chart & Capacity grids -->
+      <div class="admin-charts-grid">
+        <!-- Revenue Breakdown by Train Table -->
+        <div class="glass-card chart-card-table">
+          <div class="card-header">
+            <h3><i class="fa-solid fa-train"></i> Train Occupancy & Revenue</h3>
+            <p>Financial ledger including ticket sales and retained cancellation fees.</p>
+          </div>
+          
+          <div class="table-wrapper">
+            <table class="admin-table" id="admin-train-table">
+              <thead>
+                <tr>
+                  <th>Train Info</th>
+                  <th>Route</th>
+                  <th>Confirmed</th>
+                  <th>Cancelled</th>
+                  <th>Revenue</th>
+                </tr>
+              </thead>
+              <tbody>
+                <!-- Populated dynamically -->
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Class Wise Occupancy Chart -->
+        <div class="glass-card chart-card-graph">
+          <div class="card-header">
+            <h3><i class="fa-solid fa-chart-column"></i> Global Seat Occupancy %</h3>
+            <p>Seat utilization rates categorized across travel classes.</p>
+          </div>
+
+          <div class="occupancy-graph-container" id="admin-occupancy-graph">
+            <!-- Dynamically populated progress rows -->
+          </div>
+        </div>
+      </div>
+
+      <!-- System Booking Logs -->
+      <div class="glass-card logs-card">
+        <div class="card-header">
+          <h3><i class="fa-solid fa-receipt"></i> Real-time Transaction Ledger</h3>
+          <p>Auditing the latest 15 seat transactions, double-booking updates, and refunds.</p>
+        </div>
+
+        <div class="table-wrapper">
+          <table class="admin-table logs-table" id="admin-logs-table">
+            <thead>
+              <tr>
+                <th>PNR</th>
+                <th>Passenger</th>
+                <th>Train Details</th>
+                <th>Seat & Class</th>
+                <th>Fare</th>
+                <th>Booking Date</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              <!-- Dynamic logging -->
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- Global Footer -->
+  <footer class="app-footer">
+    <div class="container footer-container">
+      <p>&copy; 2026 RailPass Reservation Services. Advanced ACID Transaction Database Engine.</p>
+      <div class="tech-stack-badges">
+        <span><i class="fa-brands fa-node-js"></i> Node.js Express</span>
+        <span><i class="fa-solid fa-database"></i> SQLite3 Engine</span>
+        <span><i class="fa-solid fa-shield-halved"></i> Race-Condition Proof</span>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Main JavaScript App Controller -->
+  <script src="js/app.js?v=1.0.3"></script>
+</body>
+</html>
