@@ -1,31 +1,27 @@
-# Mini Railway Reservation System
+# RailPass: Mini Railway Reservation System
 
-The **Mini Railway Reservation System** is a backend-driven railway ticketing and seat inventory management platform. Built using **Node.js, Express, and SQLite3**, it provides a solid foundation for transaction safety while offering a premium, high-fidelity user interface.
+The **Mini Railway Reservation System** is a backend-driven railway ticketing and seat inventory management platform. It has been fully rebuilt from the ground up to use **PostgreSQL** as the primary relational database system, backed by a **Node.js + Express** server. It delivers transaction-safe, highly concurrent seat management while maintaining a premium visual client dashboard.
 
 ---
 
-## 🚀 Key Architectural Strengths
+## 🚀 Key Architectural & Stack Upgrades
 
-### 1. Credentials-Based User Authentication
-* When landing on the portal, a beautiful full-screen backdrop overlay blocks interactions until travelers **Log In** or **Register a New Account**.
-* Passenger credentials (name, email, phone, password) are securely stored in the database.
-* **Autofilled Checkout**: Once logged in, seat reservations automatically pull your profile from your current session—no need to type details during checkout!
+### 1. PostgreSQL Database Backend
+*   **Highly Concurrent System**: Replaced legacy SQLite3 file-level locking with a dedicated local **PostgreSQL** database instance.
+*   **Row-Level Transaction Locks**: In standard databases, concurrent bookings can cause "double-bookings". We solved this by using PostgreSQL's native **`SELECT ... FOR UPDATE`** syntax inside an atomic ACID transaction. This locks *only* the specific seat row being purchased, allowing other passengers to book seats in parallel without bottlenecking!
+*   **Persistent User-Space DB Cluster**: Setup inside the workspace under the `pgdata/` directory, allowing local execution without needing system-wide administrative (`sudo`) root permissions.
 
-### 2. Expanded Route Network (New Stations)
-* Total station support has been expanded to include: **Delhi, Mumbai, Pune, Chennai, Kolkata, Jaipur, Goa, Ahmedabad, Secunderabad, and Guwahati**.
-* Over 10 premium daily schedules (such as the *Jaipur Double Decker*, *Goa Express*, *Sabarmati Express*) are seeded out-of-the-box.
+### 2. Full-Stack Tech Configuration
+*   **Frontend**: Plain HTML5 semantic layouts, Vanilla CSS3 (curated HSL amethyst gradients, glassmorphism, responsive visual cards), and Vanilla ES6 JavaScript (handling state, responsive grid rendering, modal overlays).
+*   **Backend**: Node.js runtime and Express.js web framework.
+*   **Database**: PostgreSQL client pool (`pg` npm package).
 
-### 3. Redesigned Simplified Seat Selection Grid
-* Replaced the complex simulated chassis diagram with a **spacious, highly readable grid of rounded seat boxes**.
-* Each seat displays its clean seat number and berth classification (e.g. *Lower, Middle, Upper, Side Lower, Side Upper, Window, Aisle*) clearly.
-* Selecting a seat triggers an elegant glowing amethyst halo.
-
-### 4. Confirmed Ticket Pop-up Overlay Dialog
-* Upon clicking "Proceed & Book", a gorgeous custom modal dialogue slides into view with a heavy backdrop blur.
-* Displays a green glowing checkmark, a monospace PNR reference, passenger details, seat stats, and prices immediately before rendering the physical ticket.
-
-### 5. ACID Transactions & Double-Booking Proofing
-* To prevent race conditions, the system uses SQLite's **`BEGIN IMMEDIATE TRANSACTION`** writing mode. This ensures seat checks and updates are atomic and 100% double-booking-free.
+### 3. Comprehensive Passenger Flows
+*   **Credentials-Based Passenger Auth**: When landing on the page, an immersive modal backdrop prompts for **Log In** or **Register Account**, securely writing traveler details to PostgreSQL.
+*   **Autofilled Checkout**: Logged-in profile data auto-fills passenger info inside the spacious seat checkout panel, speeding up booking times.
+*   **Confirmed Booking Pop-up**: Succeeding transactions trigger a classy pop-up overlay showing a large green checkmark, monospace yellow glowing PNR reference, seat/coach info, and fare details.
+*   **Dot-Matrix Boarding Pass**: Offers a high-fidelity printable digital e-ticket with simulated thermal barcodes.
+*   **Home Logo Redirection**: Clicking the "RailPass" logo dynamically navigates back to the main search view, resetting the input forms, train lists, and seat selectors to a clean dashboard state without ending the traveler's active session.
 
 ---
 
@@ -33,15 +29,15 @@ The **Mini Railway Reservation System** is a backend-driven railway ticketing an
 
 ```
 /home/parth/RailwayProject/
-├── package.json         # npm dependencies and dev run scripts
-├── server.js            # Express API endpoints, SQLite queries, and seed data
-├── database.db          # Auto-created SQLite database file
-├── public/              # High-fidelity Single Page Application assets
+├── package.json         # project metadata and Express + pg dependencies
+├── server.js            # Express API backend, PostgreSQL pool clients, and seed data
+├── pgdata/              # Local PostgreSQL database cluster cluster directory
+├── public/              # High-fidelity Single Page Client-side Application assets
 │   ├── index.html       # Gorgeous semantic structures, login dialogs, and popups
 │   ├── css/
-│   │   └── style.css    # Responsive HSL, classy purple/green gradients, simple seat grids
+│   │   └── style.css    # Responsive HSL design tokens, HSL gradients, simple seat grids
 │   └── js/
-│       └── app.js       # Authentication state, simplified grid generation, booking overlays
+│       └── app.js       # Auth cache states, simplified grid generation, booking overlays
 └── README.md            # Startup handbook (this file)
 ```
 
@@ -49,17 +45,26 @@ The **Mini Railway Reservation System** is a backend-driven railway ticketing an
 
 ## 🛠️ Getting Started
 
-### 1. Install Dependencies
-Run the package installation:
+### 1. Rebuild & Initialize Database
+The PostgreSQL database cluster is pre-initialized under `pgdata/` inside this workspace. 
+
+To start the database server locally:
+```bash
+/usr/lib/postgresql/18/bin/pg_ctl -D /home/parth/RailwayProject/pgdata -o "-p 5432 -k /home/parth/RailwayProject/pgdata" start
+```
+*(If you need to create the database schema anew, run `createdb -h localhost -p 5432 railpass`.)*
+
+### 2. Install Project Dependencies
+Uninstall any legacy dependencies and configure the PostgreSQL driver:
 ```bash
 npm install
 ```
 
-### 2. Start the Server
-Launch the local Express server:
+### 3. Start the Node Server
+Run the Express startup controller:
 ```bash
 npm run start
 ```
+Upon connection, the server connects to PostgreSQL at `localhost:5432/railpass`, automatically seeds 10 default schedules (such as *Jaipur Double Decker*, *Goa Express*, *Sabarmati Express*) if the table is empty, and starts listening:
 
-The server will automatically generate the SQLite tables, seed them with premium trains, and listen on:
 👉 **[http://localhost:3000](http://localhost:3000)**

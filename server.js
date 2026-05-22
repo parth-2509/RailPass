@@ -1,5 +1,6 @@
+require('dotenv').config();
 const express = require('express');
-const sqlite3 = require('sqlite3').verbose();
+const { Pool } = require('pg');
 const path = require('path');
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -8,123 +9,133 @@ const PORT = process.env.PORT || 3000;
 app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
 
-// Database connection
-const dbPath = path.join(__dirname, 'database.db');
-const db = new sqlite3.Database(dbPath, (err) => {
+// PostgreSQL connection pool configuration
+// Supports production cloud database URLs with SSL, falling back to local PostgreSQL in development
+let pool = new Pool({
+  connectionString: process.env.DATABASE_URL || 'postgresql://parth@localhost:5432/railpass',
+  ssl: process.env.DATABASE_URL ? { rejectUnauthorized: false } : false,
+});
+
+pool.on('error', (err, client) => {
+  console.error('Unexpected error on idle PostgreSQL client:', err);
+});
+
+// Test connection and initialize tables
+
+pool.connect((err, client, release) => {
   if (err) {
-    console.error('Error opening database:', err.message);
+    console.warn('⚠️ Error connecting to primary PostgreSQL database:', err.message);
+    if (process.env.DATABASE_URL) {
+      console.log('🔌 Running local PostgreSQL database fallback...');
+      // Re-initialize pool to local credentials
+      pool = new Pool({
+        connectionString: 'postgresql://parth@localhost:5432/railpass',
+        ssl: false,
+      });
+      pool.connect((localErr, localClient, localRelease) => {
+        if (localErr) {
+          console.error('❌ Error connecting to local PostgreSQL fallback:', localErr.stack);
+        } else {
+          console.log('✅ Connected to local PostgreSQL fallback database successfully at localhost:5432/railpass');
+          localRelease();
+          initializeDatabase();
+        }
+      });
+    }
   } else {
-    console.log('Connected to SQLite database at', dbPath);
+    console.log('✅ Connected to primary PostgreSQL database successfully');
+    release();
     initializeDatabase();
   }
 });
 
-// Wrap SQLite methods in Promises
-const dbRun = (sql, params = []) => new Promise((resolve, reject) => {
-  db.run(sql, params, function(err) {
-    if (err) reject(err);
-    else resolve({ id: this.lastID, changes: this.changes });
-  });
-});
-
-const dbGet = (sql, params = []) => new Promise((resolve, reject) => {
-  db.get(sql, params, (err, row) => {
-    if (err) reject(err);
-    else resolve(row);
-  });
-});
-
-const dbAll = (sql, params = []) => new Promise((resolve, reject) => {
-  db.all(sql, params, (err, rows) => {
-    if (err) reject(err);
-    else resolve(rows);
-  });
-});
-
 // Database schema initialization
 async function initializeDatabase() {
+  const client = await pool.connect();
   try {
+    await client.query('BEGIN');
+
     // 1. Create Trains Table
-    await dbRun(`
+    await client.query(`
       CREATE TABLE IF NOT EXISTS trains (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        name TEXT NOT NULL,
-        number TEXT UNIQUE NOT NULL,
-        source TEXT NOT NULL,
-        destination TEXT NOT NULL,
-        departure_time TEXT NOT NULL,
-        arrival_time TEXT NOT NULL,
+        id SERIAL PRIMARY KEY,
+        name VARCHAR(255) NOT NULL,
+        number VARCHAR(50) UNIQUE NOT NULL,
+        source VARCHAR(100) NOT NULL,
+        destination VARCHAR(100) NOT NULL,
+        departure_time VARCHAR(10) NOT NULL,
+        arrival_time VARCHAR(10) NOT NULL,
         general_capacity INTEGER NOT NULL,
         sleeper_capacity INTEGER NOT NULL,
         ac3_capacity INTEGER NOT NULL,
         ac2_capacity INTEGER NOT NULL,
-        general_fare REAL NOT NULL,
-        sleeper_fare REAL NOT NULL,
-        ac3_fare REAL NOT NULL,
-        ac2_fare REAL NOT NULL
+        general_fare DOUBLE PRECISION NOT NULL,
+        sleeper_fare DOUBLE PRECISION NOT NULL,
+        ac3_fare DOUBLE PRECISION NOT NULL,
+        ac2_fare DOUBLE PRECISION NOT NULL
       )
     `);
 
-    // 2. Create Passengers Table (Includes PASSWORD for authenticating users)
-    await dbRun(`
+    // 2. Create Passengers Table
+    await client.query(`
       CREATE TABLE IF NOT EXISTS passengers (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        name TEXT NOT NULL,
-        email TEXT UNIQUE NOT NULL,
-        phone TEXT NOT NULL,
-        password TEXT NOT NULL
+        id SERIAL PRIMARY KEY,
+        name VARCHAR(255) NOT NULL,
+        email VARCHAR(255) UNIQUE NOT NULL,
+        phone VARCHAR(50) NOT NULL,
+        password VARCHAR(255) NOT NULL
       )
     `);
 
     // 3. Create Seats Table
-    await dbRun(`
+    await client.query(`
       CREATE TABLE IF NOT EXISTS seats (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        train_id INTEGER NOT NULL,
-        seat_number TEXT NOT NULL,
-        class TEXT NOT NULL,
-        journey_date TEXT NOT NULL,
+        id SERIAL PRIMARY KEY,
+        train_id INTEGER NOT NULL REFERENCES trains(id) ON DELETE CASCADE,
+        seat_number VARCHAR(50) NOT NULL,
+        class VARCHAR(50) NOT NULL,
+        journey_date VARCHAR(50) NOT NULL,
         is_booked INTEGER NOT NULL DEFAULT 0,
-        FOREIGN KEY (train_id) REFERENCES trains (id),
-        UNIQUE(train_id, seat_number, journey_date, class)
+        CONSTRAINT unique_train_seat_date_class UNIQUE(train_id, seat_number, journey_date, class)
       )
     `);
 
     // 4. Create Bookings Table
-    await dbRun(`
+    await client.query(`
       CREATE TABLE IF NOT EXISTS bookings (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        booking_reference TEXT UNIQUE NOT NULL,
-        passenger_id INTEGER NOT NULL,
-        train_id INTEGER NOT NULL,
-        class TEXT NOT NULL,
-        seat_number TEXT NOT NULL,
-        journey_date TEXT NOT NULL,
-        fare REAL NOT NULL,
-        status TEXT NOT NULL DEFAULT 'Confirmed', -- Confirmed, Cancelled
-        booking_date TEXT NOT NULL,
-        FOREIGN KEY (passenger_id) REFERENCES passengers (id),
-        FOREIGN KEY (train_id) REFERENCES trains (id)
+        id SERIAL PRIMARY KEY,
+        booking_reference VARCHAR(50) UNIQUE NOT NULL,
+        passenger_id INTEGER NOT NULL REFERENCES passengers(id) ON DELETE CASCADE,
+        train_id INTEGER NOT NULL REFERENCES trains(id) ON DELETE CASCADE,
+        class VARCHAR(50) NOT NULL,
+        seat_number VARCHAR(50) NOT NULL,
+        journey_date VARCHAR(50) NOT NULL,
+        fare DOUBLE PRECISION NOT NULL,
+        status VARCHAR(50) NOT NULL DEFAULT 'Confirmed', -- Confirmed, Cancelled
+        booking_date VARCHAR(50) NOT NULL
       )
     `);
 
     // 5. Create Refunds Table
-    await dbRun(`
+    await client.query(`
       CREATE TABLE IF NOT EXISTS refunds (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        booking_id INTEGER NOT NULL,
-        refund_reference TEXT UNIQUE NOT NULL,
-        amount REAL NOT NULL,
-        processed_date TEXT NOT NULL,
-        status TEXT NOT NULL DEFAULT 'Processed',
-        FOREIGN KEY (booking_id) REFERENCES bookings (id)
+        id SERIAL PRIMARY KEY,
+        booking_id INTEGER NOT NULL REFERENCES bookings(id) ON DELETE CASCADE,
+        refund_reference VARCHAR(50) UNIQUE NOT NULL,
+        amount DOUBLE PRECISION NOT NULL,
+        processed_date VARCHAR(50) NOT NULL,
+        status VARCHAR(50) NOT NULL DEFAULT 'Processed'
       )
     `);
 
+    await client.query('COMMIT');
+
     // Seed default trains if empty
-    const trainCount = await dbGet("SELECT COUNT(*) as count FROM trains");
-    if (trainCount.count === 0) {
-      console.log("Seeding expanded train route list (including new stations)...");
+    const trainCountRes = await pool.query("SELECT COUNT(*) as count FROM trains");
+    const count = parseInt(trainCountRes.rows[0].count);
+
+    if (count === 0) {
+      console.log("Seeding expanded train route list into PostgreSQL (including new stations)...");
       const defaultTrains = [
         {
           name: "Mumbai Rajdhani Express",
@@ -289,22 +300,25 @@ async function initializeDatabase() {
       ];
 
       for (const t of defaultTrains) {
-        await dbRun(`
+        await pool.query(`
           INSERT INTO trains (
             name, number, source, destination, departure_time, arrival_time,
             general_capacity, sleeper_capacity, ac3_capacity, ac2_capacity,
             general_fare, sleeper_fare, ac3_fare, ac2_fare
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
         `, [
           t.name, t.number, t.source, t.destination, t.departure_time, t.arrival_time,
           t.general_capacity, t.sleeper_capacity, t.ac3_capacity, t.ac2_capacity,
           t.general_fare, t.sleeper_fare, t.ac3_fare, t.ac2_fare
         ]);
       }
-      console.log("Seeding expanded train route list complete.");
+      console.log("Seeding expanded train route list complete in PostgreSQL.");
     }
   } catch (err) {
+    await client.query('ROLLBACK');
     console.error('Error during database initialization:', err.message);
+  } finally {
+    client.release();
   }
 }
 
@@ -335,7 +349,8 @@ const getGeneralBerthType = (index) => {
 
 // Ensure seats are generated for a train, class, and journey date
 async function ensureSeatsInitialized(trainId, travelClass, journeyDate) {
-  const train = await dbGet("SELECT * FROM trains WHERE id = ?", [trainId]);
+  const trainRes = await pool.query("SELECT * FROM trains WHERE id = $1", [trainId]);
+  const train = trainRes.rows[0];
   if (!train) throw new Error("Train not found");
 
   let capacity = 0;
@@ -363,28 +378,33 @@ async function ensureSeatsInitialized(trainId, travelClass, journeyDate) {
   }
 
   // Check if seats already exist
-  const existingCount = await dbGet(
-    "SELECT COUNT(*) as count FROM seats WHERE train_id = ? AND class = ? AND journey_date = ?",
+  const existingRes = await pool.query(
+    "SELECT COUNT(*) as count FROM seats WHERE train_id = $1 AND class = $2 AND journey_date = $3",
     [trainId, travelClass, journeyDate]
   );
+  const existingCount = parseInt(existingRes.rows[0].count);
 
-  if (existingCount.count === 0 && capacity > 0) {
+  if (existingCount === 0 && capacity > 0) {
     console.log(`Generating ${capacity} seats for train ${train.number} (${travelClass}) on ${journeyDate}...`);
-    
-    await dbRun("BEGIN TRANSACTION");
+
+    const client = await pool.connect();
     try {
+      await client.query("BEGIN");
       for (let i = 1; i <= capacity; i++) {
         const seatNum = `${prefix}-${i}`;
-        await dbRun(
-          "INSERT INTO seats (train_id, seat_number, class, journey_date, is_booked) VALUES (?, ?, ?, ?, 0)",
+        // ON CONFLICT DO NOTHING handles any competing parallel seat seeds safely
+        await client.query(
+          "INSERT INTO seats (train_id, seat_number, class, journey_date, is_booked) VALUES ($1, $2, $3, $4, 0) ON CONFLICT DO NOTHING",
           [trainId, seatNum, travelClass, journeyDate]
         );
       }
-      await dbRun("COMMIT");
+      await client.query("COMMIT");
     } catch (insertErr) {
-      await dbRun("ROLLBACK");
+      await client.query("ROLLBACK");
       console.error("Failed to insert seats, rolling back:", insertErr.message);
       throw insertErr;
+    } finally {
+      client.release();
     }
   }
 }
@@ -399,20 +419,20 @@ app.post('/api/auth/register', async (req, res) => {
   }
 
   try {
-    const existing = await dbGet("SELECT * FROM passengers WHERE email = ?", [email.trim().toLowerCase()]);
-    if (existing) {
+    const existingRes = await pool.query("SELECT * FROM passengers WHERE email = $1", [email.trim().toLowerCase()]);
+    if (existingRes.rows.length > 0) {
       return res.status(400).json({ error: "Passenger profile with this email is already registered." });
     }
 
-    const result = await dbRun(
-      "INSERT INTO passengers (name, email, phone, password) VALUES (?, ?, ?, ?)",
+    const result = await pool.query(
+      "INSERT INTO passengers (name, email, phone, password) VALUES ($1, $2, $3, $4) RETURNING id",
       [name.trim(), email.trim().toLowerCase(), phone.trim(), password]
     );
 
     res.status(201).json({
       message: "Registration completed successfully!",
       user: {
-        id: result.id,
+        id: result.rows[0].id,
         name: name.trim(),
         email: email.trim().toLowerCase(),
         phone: phone.trim()
@@ -432,10 +452,11 @@ app.post('/api/auth/login', async (req, res) => {
   }
 
   try {
-    const user = await dbGet(
-      "SELECT * FROM passengers WHERE email = ? AND password = ?",
+    const userRes = await pool.query(
+      "SELECT * FROM passengers WHERE email = $1 AND password = $2",
       [email.trim().toLowerCase(), password]
     );
+    const user = userRes.rows[0];
 
     if (!user) {
       return res.status(401).json({ error: "Invalid email or login password. Please check your credentials." });
@@ -464,10 +485,11 @@ app.get('/api/trains', async (req, res) => {
       return res.status(400).json({ error: "Source, destination, and date are required" });
     }
 
-    const trains = await dbAll(
-      `SELECT * FROM trains WHERE LOWER(source) = LOWER(?) AND LOWER(destination) = LOWER(?)`,
+    const trainsRes = await pool.query(
+      `SELECT * FROM trains WHERE LOWER(source) = LOWER($1) AND LOWER(destination) = LOWER($2)`,
       [source.trim(), destination.trim()]
     );
+    const trains = trainsRes.rows;
 
     const enrichedTrains = [];
     for (const train of trains) {
@@ -490,13 +512,13 @@ app.get('/api/trains', async (req, res) => {
         await ensureSeatsInitialized(train.id, cls, date);
 
         // Count booked seats
-        const bookedCount = await dbGet(
-          `SELECT COUNT(*) as count FROM seats WHERE train_id = ? AND class = ? AND journey_date = ? AND is_booked = 1`,
+        const bookedRes = await pool.query(
+          `SELECT COUNT(*) as count FROM seats WHERE train_id = $1 AND class = $2 AND journey_date = $3 AND is_booked = 1`,
           [train.id, cls, date]
         );
 
         availability[cls] = {
-          available: maxCap - bookedCount.count,
+          available: maxCap - parseInt(bookedRes.rows[0].count),
           total: maxCap
         };
       }
@@ -524,7 +546,8 @@ app.get('/api/trains/:id/seats', async (req, res) => {
       return res.status(400).json({ error: "Class and date are required" });
     }
 
-    const train = await dbGet("SELECT * FROM trains WHERE id = ?", [trainId]);
+    const trainRes = await pool.query("SELECT * FROM trains WHERE id = $1", [trainId]);
+    const train = trainRes.rows[0];
     if (!train) {
       return res.status(404).json({ error: "Train not found" });
     }
@@ -533,10 +556,11 @@ app.get('/api/trains/:id/seats', async (req, res) => {
     await ensureSeatsInitialized(trainId, travelClass, date);
 
     // Fetch seats
-    const seats = await dbAll(
-      `SELECT * FROM seats WHERE train_id = ? AND class = ? AND journey_date = ? ORDER BY id ASC`,
+    const seatsRes = await pool.query(
+      `SELECT * FROM seats WHERE train_id = $1 AND class = $2 AND journey_date = $3 ORDER BY id ASC`,
       [trainId, travelClass, date]
     );
+    const seats = seatsRes.rows;
 
     // Attach berth classification
     const mappedSeats = seats.map((seat) => {
@@ -570,11 +594,11 @@ function generatePNR() {
   return "PNR" + Math.floor(1000000 + Math.random() * 9000000);
 }
 
-// 5. Create Booking (Double-Booking Prevented via SQLite Transactions with BEGIN IMMEDIATE)
+// 5. Create Booking (Double-Booking Prevented via PostgreSQL SELECT ... FOR UPDATE Row Locks)
 app.post('/api/bookings', async (req, res) => {
   const {
     trainId,
-    passengerId, // Pass passengerId directly when authenticated
+    passengerId,
     class: travelClass,
     seatNumber,
     journeyDate
@@ -584,15 +608,19 @@ app.post('/api/bookings', async (req, res) => {
     return res.status(400).json({ error: "All booking parameters are required" });
   }
 
-  // Use a strictly serialized write lock inside the DB to block race conditions
-  await dbRun("BEGIN IMMEDIATE TRANSACTION");
-  
+  // Acquire dedicated transaction client from pool for locks
+  const client = await pool.connect();
+
   try {
-    // 1. Verify seat exists and check if it is booked
-    const seat = await dbGet(
-      "SELECT * FROM seats WHERE train_id = ? AND class = ? AND seat_number = ? AND journey_date = ?",
+    await client.query("BEGIN");
+
+    // 1. Lock the specific seat row inside PostgreSQL immediately using FOR UPDATE
+    // This blocks any other concurrent process from reading or modifying this seat row until we commit or rollback!
+    const seatRes = await client.query(
+      "SELECT * FROM seats WHERE train_id = $1 AND class = $2 AND seat_number = $3 AND journey_date = $4 FOR UPDATE",
       [trainId, travelClass, seatNumber, journeyDate]
     );
+    const seat = seatRes.rows[0];
 
     if (!seat) {
       throw new Error("Specified seat does not exist");
@@ -603,7 +631,8 @@ app.post('/api/bookings', async (req, res) => {
     }
 
     // 2. Fetch train & fare
-    const train = await dbGet("SELECT * FROM trains WHERE id = ?", [trainId]);
+    const trainRes = await client.query("SELECT * FROM trains WHERE id = $1", [trainId]);
+    const train = trainRes.rows[0];
     if (!train) {
       throw new Error("Train not found");
     }
@@ -615,14 +644,15 @@ app.post('/api/bookings', async (req, res) => {
     if (travelClass === 'AC 2') fare = train.ac2_fare;
 
     // 3. Validate passenger profile
-    const passenger = await dbGet("SELECT * FROM passengers WHERE id = ?", [passengerId]);
+    const passengerRes = await client.query("SELECT * FROM passengers WHERE id = $1", [passengerId]);
+    const passenger = passengerRes.rows[0];
     if (!passenger) {
       throw new Error("User passenger profile not found in database.");
     }
 
     // 4. Mark seat as booked
-    await dbRun(
-      "UPDATE seats SET is_booked = 1 WHERE id = ?",
+    await client.query(
+      "UPDATE seats SET is_booked = 1 WHERE id = $1",
       [seat.id]
     );
 
@@ -630,18 +660,18 @@ app.post('/api/bookings', async (req, res) => {
     const pnr = generatePNR();
     const bookingDateStr = new Date().toISOString().replace('T', ' ').substring(0, 19);
 
-    const bResult = await dbRun(
+    const bResult = await client.query(
       `INSERT INTO bookings (
         booking_reference, passenger_id, train_id, class, seat_number, journey_date, fare, status, booking_date
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, 'Confirmed', ?)`,
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, 'Confirmed', $8) RETURNING id`,
       [pnr, passengerId, trainId, travelClass, seatNumber, journeyDate, fare, bookingDateStr]
     );
 
-    await dbRun("COMMIT");
+    await client.query("COMMIT");
 
     res.status(201).json({
       message: "Reservation confirmed successfully!",
-      bookingId: bResult.id,
+      bookingId: bResult.rows[0].id,
       pnr: pnr,
       seatNumber: seatNumber,
       class: travelClass,
@@ -657,9 +687,11 @@ app.post('/api/bookings', async (req, res) => {
     });
 
   } catch (err) {
-    await dbRun("ROLLBACK");
-    console.error("Booking error, rolling back:", err.message);
+    await client.query("ROLLBACK");
+    console.error("Booking transactional error, rolling back:", err.message);
     res.status(409).json({ error: err.message });
+  } finally {
+    client.release();
   }
 });
 
@@ -671,11 +703,15 @@ function generateRefundRef() {
 // 6. Cancel Booking
 app.post('/api/bookings/:id/cancel', async (req, res) => {
   const bookingId = req.params.id;
-
-  await dbRun("BEGIN IMMEDIATE TRANSACTION");
+  const client = await pool.connect();
 
   try {
-    const booking = await dbGet("SELECT * FROM bookings WHERE id = ?", [bookingId]);
+    await client.query("BEGIN");
+
+    // Acquire lock on the booking row immediately
+    const bookingRes = await client.query("SELECT * FROM bookings WHERE id = $1 FOR UPDATE", [bookingId]);
+    const booking = bookingRes.rows[0];
+
     if (!booking) {
       throw new Error("Booking not found");
     }
@@ -685,11 +721,11 @@ app.post('/api/bookings/:id/cancel', async (req, res) => {
     }
 
     // Update booking status
-    await dbRun("UPDATE bookings SET status = 'Cancelled' WHERE id = ?", [bookingId]);
+    await client.query("UPDATE bookings SET status = 'Cancelled' WHERE id = $1", [bookingId]);
 
     // Release seat
-    await dbRun(
-      "UPDATE seats SET is_booked = 0 WHERE train_id = ? AND class = ? AND seat_number = ? AND journey_date = ?",
+    await client.query(
+      "UPDATE seats SET is_booked = 0 WHERE train_id = $1 AND class = $2 AND seat_number = $3 AND journey_date = $4",
       [booking.train_id, booking.class, booking.seat_number, booking.journey_date]
     );
 
@@ -698,12 +734,12 @@ app.post('/api/bookings/:id/cancel', async (req, res) => {
     const refundRef = generateRefundRef();
     const processedDateStr = new Date().toISOString().replace('T', ' ').substring(0, 19);
 
-    await dbRun(
-      "INSERT INTO refunds (booking_id, refund_reference, amount, processed_date, status) VALUES (?, ?, ?, ?, 'Processed')",
+    await client.query(
+      "INSERT INTO refunds (booking_id, refund_reference, amount, processed_date, status) VALUES ($1, $2, $3, $4, 'Processed')",
       [bookingId, refundRef, refundAmount, processedDateStr]
     );
 
-    await dbRun("COMMIT");
+    await client.query("COMMIT");
 
     res.json({
       message: "Ticket cancelled successfully. Refund processed.",
@@ -714,9 +750,11 @@ app.post('/api/bookings/:id/cancel', async (req, res) => {
     });
 
   } catch (err) {
-    await dbRun("ROLLBACK");
+    await client.query("ROLLBACK");
     console.error("Cancellation error, rolling back:", err.message);
     res.status(400).json({ error: err.message });
+  } finally {
+    client.release();
   }
 });
 
@@ -725,12 +763,13 @@ app.get('/api/passengers/:email/bookings', async (req, res) => {
   try {
     const email = req.params.email.trim().toLowerCase();
 
-    const passenger = await dbGet("SELECT * FROM passengers WHERE email = ?", [email]);
+    const passengerRes = await pool.query("SELECT * FROM passengers WHERE email = $1", [email]);
+    const passenger = passengerRes.rows[0];
     if (!passenger) {
       return res.status(404).json({ error: "Passenger profile not found with this email" });
     }
 
-    const bookings = await dbAll(
+    const bookingsRes = await pool.query(
       `SELECT 
         b.id as booking_id,
         b.booking_reference as pnr,
@@ -753,7 +792,7 @@ app.get('/api/passengers/:email/bookings', async (req, res) => {
       FROM bookings b
       JOIN trains t ON b.train_id = t.id
       LEFT JOIN refunds r ON b.id = r.booking_id
-      WHERE b.passenger_id = ?
+      WHERE b.passenger_id = $1
       ORDER BY b.id DESC`,
       [passenger.id]
     );
@@ -764,7 +803,7 @@ app.get('/api/passengers/:email/bookings', async (req, res) => {
         email: passenger.email,
         phone: passenger.phone
       },
-      bookings
+      bookings: bookingsRes.rows
     });
 
   } catch (err) {
@@ -773,45 +812,46 @@ app.get('/api/passengers/:email/bookings', async (req, res) => {
   }
 });
 
-// 8. Admin Analytics
+// 8. Admin Analytics (PostgreSQL Syntax Compliant Aggregates)
 app.get('/api/admin/analytics', async (req, res) => {
   try {
-    const trainRevenue = await dbAll(
+    const trainRevenueRes = await pool.query(
       `SELECT 
         t.id as train_id,
         t.name,
         t.number,
         t.source,
         t.destination,
-        SUM(CASE WHEN b.status = 'Confirmed' THEN b.fare ELSE 0.10 * b.fare END) as revenue,
+        COALESCE(SUM(CASE WHEN b.status = 'Confirmed' THEN b.fare ELSE 0.10 * b.fare END), 0) as revenue,
         COUNT(CASE WHEN b.status = 'Confirmed' THEN 1 END) as active_bookings_count,
         COUNT(CASE WHEN b.status = 'Cancelled' THEN 1 END) as cancelled_bookings_count
       FROM trains t
       LEFT JOIN bookings b ON t.id = b.train_id
-      GROUP BY t.id
+      GROUP BY t.id, t.name, t.number, t.source, t.destination
       ORDER BY revenue DESC`
     );
 
-    const stats = await dbGet(
+    const statsRes = await pool.query(
       `SELECT 
-        SUM(CASE WHEN status = 'Confirmed' THEN fare ELSE 0.10 * fare END) as total_revenue,
+        COALESCE(SUM(CASE WHEN status = 'Confirmed' THEN fare ELSE 0.10 * fare END), 0) as total_revenue,
         COUNT(CASE WHEN status = 'Confirmed' THEN 1 END) as active_bookings,
         COUNT(CASE WHEN status = 'Cancelled' THEN 1 END) as cancelled_bookings,
         COUNT(DISTINCT passenger_id) as total_passengers
       FROM bookings`
     );
+    const stats = statsRes.rows[0];
 
-    const classOccupancy = await dbAll(
+    const classOccupancyRes = await pool.query(
       `SELECT 
         class,
         COUNT(CASE WHEN is_booked = 1 THEN 1 END) as booked_seats,
         COUNT(*) as total_seats,
-        ROUND((CAST(COUNT(CASE WHEN is_booked = 1 THEN 1 END) as REAL) / COUNT(*)) * 100, 2) as occupancy_percentage
+        ROUND((COUNT(CASE WHEN is_booked = 1 THEN 1 END)::NUMERIC / COUNT(*)) * 100, 2) as occupancy_percentage
       FROM seats
       GROUP BY class`
     );
 
-    const recentBookings = await dbAll(
+    const recentBookingsRes = await pool.query(
       `SELECT 
         b.id as booking_id,
         b.booking_reference as pnr,
@@ -825,7 +865,6 @@ app.get('/api/admin/analytics', async (req, res) => {
         p.email as passenger_email,
         t.name as train_name,
         t.number as train_number
-      -- Select from bookings, passenger, train
       FROM bookings b
       JOIN passengers p ON b.passenger_id = p.id
       JOIN trains t ON b.train_id = t.id
@@ -834,13 +873,21 @@ app.get('/api/admin/analytics', async (req, res) => {
     );
 
     res.json({
-      totalRevenue: stats.total_revenue || 0,
-      activeBookings: stats.active_bookings || 0,
-      cancelledBookings: stats.cancelled_bookings || 0,
-      totalPassengers: stats.total_passengers || 0,
-      trainRevenue,
-      classOccupancy,
-      recentBookings
+      totalRevenue: parseFloat(stats.total_revenue) || 0,
+      activeBookings: parseInt(stats.active_bookings) || 0,
+      cancelledBookings: parseInt(stats.cancelled_bookings) || 0,
+      totalPassengers: parseInt(stats.total_passengers) || 0,
+      trainRevenue: trainRevenueRes.rows,
+      classOccupancy: classOccupancyRes.rows.map(row => ({
+        class: row.class,
+        booked_seats: parseInt(row.booked_seats),
+        total_seats: parseInt(row.total_seats),
+        occupancy_percentage: parseFloat(row.occupancy_percentage) || 0
+      })),
+      recentBookings: recentBookingsRes.rows.map(row => ({
+        ...row,
+        fare: parseFloat(row.fare)
+      }))
     });
 
   } catch (err) {
@@ -851,17 +898,20 @@ app.get('/api/admin/analytics', async (req, res) => {
 
 // 9. Reset System Data (For clean demo/testing)
 app.post('/api/reset', async (req, res) => {
+  const client = await pool.connect();
   try {
-    await dbRun("BEGIN TRANSACTION");
-    await dbRun("DELETE FROM refunds");
-    await dbRun("DELETE FROM bookings");
-    await dbRun("DELETE FROM seats");
-    await dbRun("DELETE FROM passengers");
-    await dbRun("COMMIT");
+    await client.query("BEGIN");
+    await client.query("DELETE FROM refunds");
+    await client.query("DELETE FROM bookings");
+    await client.query("DELETE FROM seats");
+    await client.query("DELETE FROM passengers");
+    await client.query("COMMIT");
     res.json({ message: "System database cleared and reset successfully!" });
   } catch (err) {
-    await dbRun("ROLLBACK");
+    await client.query("ROLLBACK");
     res.status(500).json({ error: err.message });
+  } finally {
+    client.release();
   }
 });
 
@@ -874,6 +924,7 @@ app.get('/health', (req, res) => {
 app.listen(PORT, () => {
   console.log(`==================================================`);
   console.log(`  Mini Railway Reservation System Backend Running`);
+  console.log(`  Database Engine: PostgreSQL (localhost:5432)`);
   console.log(`  Local Endpoint: http://localhost:${PORT}`);
   console.log(`==================================================`);
 });
